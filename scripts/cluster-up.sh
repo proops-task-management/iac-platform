@@ -74,7 +74,7 @@ log "server=$SERVER_ID agent=$AGENT_ID (${#ALL_IDS[@]} instances)"
 mkdir -p "$ARTIFACTS"
 log "starting instances…"
 aws ec2 start-instances --region "$REGION" --instance-ids "${ALL_IDS[@]}" >/dev/null
-date +%s > "$ARTIFACTS/last-up-epoch"     # cost marker for cluster-down.sh
+date +%s > "$ARTIFACTS/last-up-epoch"     # cost-clock fallback for cluster-down.sh (it prices from LaunchTime, MIN-82)
 aws ec2 wait instance-running --region "$REGION" --instance-ids "${ALL_IDS[@]}"
 
 # 3) Wait for the SSM agent to report Online (no SSH — SSM is the transport).
