@@ -80,6 +80,17 @@ argocd_helm_values:
         cpu: 250m
         memory: 128Mi
   notifications:
+    # The notifications controller runs from here; its CONFIG does not. Both
+    # objects below are owned by the deploy repo (infra/argocd-notifications/,
+    # MIN-17): the ConfigMap as plain YAML, the Secret materialized by ESO from
+    # SSM (/proops/global/discord/webhook_url — IRD-019). Left at the chart
+    # default (true), Helm would render an empty copy of each, and every
+    # Ansible run would overwrite the live ones — notifications would stop
+    # posting with no error anywhere. One owner per object.
+    cm:
+      create: false
+    secret:
+      create: false
     resources:
       requests:
         cpu: 50m
