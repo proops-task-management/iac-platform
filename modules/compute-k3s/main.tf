@@ -133,6 +133,13 @@ resource "aws_instance" "server" {
   metadata_options {
     http_endpoint = "enabled"
     http_tokens   = "required" # IMDSv2 only
+    # 2, not the AWS default 1 (MIN-17, ADR-018). ESO authenticates with THIS node
+    # role (IRD-019), and it runs in a pod: pod traffic crosses the CNI bridge, one
+    # extra IP hop, so an IMDSv2 token reply sent with TTL 1 never reaches it. ESO
+    # then times out and the ClusterSecretStore never turns Ready. The wider reach
+    # this gives every pod is narrowed again in `deploy`: a NetworkPolicy denies
+    # 169.254.169.254 to the app namespaces, leaving it to `platform` only.
+    http_put_response_hop_limit = var.imds_hop_limit
   }
 
   root_block_device {
@@ -157,8 +164,9 @@ resource "aws_instance" "agent" {
   user_data_base64       = local.user_data["agent"]
 
   metadata_options {
-    http_endpoint = "enabled"
-    http_tokens   = "required"
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = var.imds_hop_limit # same reason as the server (ADR-018)
   }
 
   root_block_device {

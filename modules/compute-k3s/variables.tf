@@ -52,6 +52,17 @@ variable "ssm_param_arn_prefix" {
   default     = null
 }
 
+variable "imds_hop_limit" {
+  type        = number
+  description = "IMDSv2 PUT response hop limit. 2 lets a pod (one CNI hop away) reach the node role, which ESO's node-IAM auth requires (IRD-019, ADR-018). 1 is the AWS default and silently breaks ESO. Pod access to IMDS is then narrowed by a NetworkPolicy in the deploy repo."
+  default     = 2
+
+  validation {
+    condition     = var.imds_hop_limit >= 1 && var.imds_hop_limit <= 64
+    error_message = "imds_hop_limit must be between 1 and 64 (the EC2 API range)."
+  }
+}
+
 variable "ssm_transfer_bucket_arn" {
   type        = string
   description = "ARN of the S3 bucket the community.aws.aws_ssm connection stages its ephemeral Ansible module in (the plan-artifacts bucket, IRD-016 §Ansible). The node pulls/pushes the transfer object with its OWN role, so it needs s3 access here — without it the SSM connection authenticates but the first file transfer fails AccessDenied and no task runs (P0-5)."
