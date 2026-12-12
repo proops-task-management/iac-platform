@@ -4,8 +4,12 @@
 aws_region: ap-southeast-1
 
 # --- k3s (pinned — iac-basics §5). Verify against https://github.com/k3s-io/k3s/releases
-#     before the Step-3 run; bumping is a one-line change here. ---
-k3s_version: "v1.31.5+k3s1"
+#     before the Step-3 run; bumping is a one-line change here.
+#     v1.36, NOT the k3s `stable` channel (v1.37): 1.36 is the only minor that every
+#     D13 component lists as supported (cert-manager 1.21, Kyverno 1.20, Argo CD 3.6).
+#     Moving the minor also moves deploy's KIND_NODE_IMAGE / KUBECTL_VERSION /
+#     K8S_VERSION and the Helm skew window (ADR-019, MIN-85). ---
+k3s_version: "v1.36.7+k3s1"
 k3s_token_ssm_path:     /proops/dev/k3s/token       # SecureString (P1-7)
 k3s_server_ip_ssm_path: /proops/dev/k3s/server-ip
 
@@ -27,9 +31,12 @@ k3s_tls_san_static:
   - "{{ k3s_api_host }}"
 
 # --- Argo CD bootstrap (pinned chart; root app-of-apps GATED off until D12 — Decision B).
-#     Verify chart version at https://github.com/argoproj/argo-helm before Step 3. ---
+#     Verify chart version at https://github.com/argoproj/argo-helm before Step 3.
+#     10.20.9 = Argo CD v3.6.6 (supports k8s 1.34–1.37). deploy's appset-eval reads THIS
+#     line from main and fails on mismatch with its ARGOCD_CHART_VERSION — merge a bump
+#     here BEFORE the matching deploy PR (IRD-017 §Render gate, ADR-019). ---
 argocd_namespace: platform
-argocd_chart_version: "7.7.10"
+argocd_chart_version: "10.20.9"
 argocd_bootstrap_root_app: true         # flipped at D12, 2026-09-22 — the `deploy` repo exists
 
 # --- Local artifact (gitignored — P1-7). The fetched, URL-rewritten kubeconfig. ---
