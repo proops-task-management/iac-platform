@@ -97,6 +97,18 @@ exists() { grep -qxF "$1" <<<"$EXISTING"; }
 # real secret with the word "change_me".
 supplied() { [[ -n "$1" && "$1" != "change_me" ]]; }
 
+# GHCR accepts only a CLASSIC PAT (ghp_…). A fine-grained one (github_pat_…) is
+# accepted by the GitHub API, seeds fine, and then fails every image pull with a
+# 403 that reads like a permission problem ("Resource not accessible by personal
+# access token"), not like a wrong token type. Found on 2026-12-12 at $0, before
+# any pod hit ImagePullBackOff. Refuse it here, before anything is written.
+if supplied "${GHCR_PULL_TOKEN:-}" && [[ "$GHCR_PULL_TOKEN" == github_pat_* ]]; then
+  echo "ERROR: GHCR_PULL_TOKEN is a fine-grained PAT (github_pat_...)." >&2
+  echo "       GHCR accepts only a CLASSIC PAT (ghp_...) with read:packages." >&2
+  echo "       Nothing was written to SSM." >&2
+  exit 1
+fi
+
 # --- Generated passwords (override via env file) -----------------------------
 # NO associative arrays — macOS ships bash 3.2, which lacks `declare -A` (that
 # fails with "operand expected"). Portable helper + explicit calls instead.
