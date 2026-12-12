@@ -4,24 +4,33 @@
 #
 # Single source of truth for every secret value = SSM (SecureString). This
 # script NEVER writes secrets through Terraform (keeps values out of tfstate),
-# never prints a value, and is idempotent (--overwrite).
+# and never prints a value.
+#
+# IDEMPOTENT — re-running it changes nothing that already exists (MIN-17):
+#   - a GENERATED value (passwords, JWT keypair) is created only when its
+#     parameter is missing. Until 2026-12-12 every run regenerated all of them,
+#     so adding one new secret silently rotated eight others.
+#   - a SUPPLIED value (set in the env file) is always written: you asked for it.
+#   - ROTATE=1 regenerates every generated value on purpose (rotation, ADR-008).
 #
 # Reads plaintext inputs from a gitignored env file (default ~/.proops-secrets.env,
 # template: scripts/seed-ssm.env.example). Values not supplied are generated:
 #   DB/Redis/Grafana passwords -> openssl rand -base64 24
 #   JWT keypair                -> openssl genrsa 2048 (+ rsa -pubout)
-# Two inputs must be supplied by you (external systems):
-#   DISCORD_WEBHOOK_URL, SONAR_TOKEN
+# Inputs that must be supplied by you (external systems), skipped when absent:
+#   DISCORD_WEBHOOK_URL, SONAR_TOKEN, GHCR_PULL_USERNAME + GHCR_PULL_TOKEN
 #
 # Usage:
 #   ./scripts/seed-ssm.sh            # seed env=dev in ap-southeast-1
 #   ENV=dev REGION=ap-southeast-1 SECRETS_FILE=~/.proops-secrets.env ./scripts/seed-ssm.sh
+#   ROTATE=1 ./scripts/seed-ssm.sh   # deliberately regenerate every generated value
 # ===========================================================================
 set -euo pipefail
 
 ENV="${ENV:-dev}"
 REGION="${REGION:-ap-southeast-1}"
 SECRETS_FILE="${SECRETS_FILE:-$HOME/.proops-secrets.env}"
+ROTATE="${ROTATE:-0}"
 
 # --- Secure scratch dir for values (0700; shredded on exit) ------------------
 WORKDIR="$(mktemp -d)"
@@ -73,7 +82,20 @@ put_secure() {
   echo "  seeded $path"
 }
 
-echo "== Seeding SSM (env=$ENV, region=$REGION) =="
+echo "== Seeding SSM (env=$ENV, region=$REGION, rotate=$ROTATE) =="
+
+# --- What already exists (names only — never values) -------------------------
+# Deliberately NOT `|| true`: if this lookup fails, every parameter would look
+# missing and the generated ones would all be regenerated — the exact silent
+# rotation this check exists to prevent. Fail loudly instead.
+EXISTING="$(aws ssm get-parameters-by-path --region "$REGION" --path "/proops" --recursive \
+  --query 'Parameters[].Name' --output text | tr '\t' '\n')"
+exists() { grep -qxF "$1" <<<"$EXISTING"; }
+
+# A value counts as supplied only if it is set AND is not the template's
+# `change_me` placeholder — a copied-but-unedited env file must not overwrite a
+# real secret with the word "change_me".
+supplied() { [[ -n "$1" && "$1" != "change_me" ]]; }
 
 # --- Generated passwords (override via env file) -----------------------------
 # NO associative arrays — macOS ships bash 3.2, which lacks `declare -A` (that
@@ -81,7 +103,11 @@ echo "== Seeding SSM (env=$ENV, region=$REGION) =="
 seed_generated() {
   local path="$1" var="$2" value
   eval "value=\${$var:-}"                 # read $MYSQL_ROOT_PASSWORD etc. (var name is a trusted literal)
-  [[ -z "$value" ]] && value="$(gen_pw)"  # blank/unset -> generate
+  if ! supplied "$value" && exists "$path" && [[ "$ROTATE" != "1" ]]; then
+    echo "  kept   $path (exists; ROTATE=1 regenerates)"
+    return 0
+  fi
+  supplied "$value" || value="$(gen_pw)"  # blank/unset/placeholder -> generate
   put_secure "$path" "$(val_file "$(echo "$path" | tr '/' '_')" "$value")"
 }
 
@@ -100,25 +126,41 @@ if [[ -n "${JWT_PRIVATE_KEY_FILE:-}" && -f "${JWT_PRIVATE_KEY_FILE}" ]]; then
   cp "$JWT_PRIVATE_KEY_FILE" "$JWT_PRIV"
   openssl rsa -in "$JWT_PRIV" -pubout -out "$JWT_PUB" 2>/dev/null
   echo "  using JWT private key from $JWT_PRIVATE_KEY_FILE"
+elif exists "/proops/$ENV/jwt/private_key" && exists "/proops/$ENV/jwt/public_key" && [[ "$ROTATE" != "1" ]]; then
+  # The pair is kept or replaced TOGETHER — never one half, or the gateway's
+  # public key stops matching user-service's signing key.
+  JWT_PRIV="" JWT_PUB=""
+  echo "  kept   /proops/$ENV/jwt/{private,public}_key (exist; ROTATE=1 regenerates)"
 else
   openssl genrsa -out "$JWT_PRIV" 2048 2>/dev/null
   openssl rsa -in "$JWT_PRIV" -pubout -out "$JWT_PUB" 2>/dev/null
   echo "  generated fresh JWT keypair"
 fi
-chmod 600 "$JWT_PRIV" "$JWT_PUB"
-put_secure "/proops/$ENV/jwt/private_key" "$JWT_PRIV"
-put_secure "/proops/$ENV/jwt/public_key" "$JWT_PUB"
+if [[ -n "$JWT_PRIV" ]]; then
+  chmod 600 "$JWT_PRIV" "$JWT_PUB"
+  put_secure "/proops/$ENV/jwt/private_key" "$JWT_PRIV"
+  put_secure "/proops/$ENV/jwt/public_key" "$JWT_PUB"
+fi
 
 # --- Externally-supplied secrets (skip with a warning if absent) -------------
-if [[ -n "${DISCORD_WEBHOOK_URL:-}" ]]; then
+if supplied "${DISCORD_WEBHOOK_URL:-}"; then
   put_secure "/proops/global/discord/webhook_url" "$(val_file discord "$DISCORD_WEBHOOK_URL")"
 else
   echo "  SKIP /proops/global/discord/webhook_url (set DISCORD_WEBHOOK_URL in $SECRETS_FILE)"
 fi
-if [[ -n "${SONAR_TOKEN:-}" ]]; then
+if supplied "${SONAR_TOKEN:-}"; then
   put_secure "/proops/ci/sonar_token" "$(val_file sonar "$SONAR_TOKEN")"
 else
   echo "  SKIP /proops/ci/sonar_token (set SONAR_TOKEN in $SECRETS_FILE)"
+fi
+# GHCR pull credential (ADR-013): ESO renders it into the per-namespace
+# `ghcr-pull` dockerconfigjson Secret. A CLASSIC PAT with ONLY read:packages —
+# GHCR does not accept fine-grained PATs. Both halves or neither.
+if supplied "${GHCR_PULL_USERNAME:-}" && supplied "${GHCR_PULL_TOKEN:-}"; then
+  put_secure "/proops/global/ghcr/pull_username" "$(val_file ghcr_user "$GHCR_PULL_USERNAME")"
+  put_secure "/proops/global/ghcr/pull_token" "$(val_file ghcr_token "$GHCR_PULL_TOKEN")"
+else
+  echo "  SKIP /proops/global/ghcr/pull_{username,token} (set GHCR_PULL_USERNAME + GHCR_PULL_TOKEN in $SECRETS_FILE)"
 fi
 
 # --- Inventory diff (present vs the IRD-019 inventory) -----------------------
@@ -134,14 +176,16 @@ EXPECTED=(
   "/proops/$ENV/jwt/public_key"
   "/proops/global/grafana/admin_password"
   "/proops/global/discord/webhook_url"
+  "/proops/global/ghcr/pull_username"
+  "/proops/global/ghcr/pull_token"
   "/proops/ci/sonar_token"
 )
 PRESENT="$(aws ssm get-parameters-by-path --region "$REGION" --path "/proops" --recursive \
-  --query 'Parameters[].Name' --output text 2>/dev/null | tr '\t' '\n' || true)"
+  --query 'Parameters[].Name' --output text | tr '\t' '\n')"
 for p in "${EXPECTED[@]}"; do
   if grep -qxF "$p" <<<"$PRESENT"; then echo "  ✅ $p"; else echo "  ❌ MISSING $p"; fi
 done
 echo
 echo "  ℹ  /proops/dev/k3s/token + /proops/dev/k3s/server-ip are written by"
-echo "     Ansible at D10 (IRD-016) — not by this script. Inventory reaches 12 then."
+echo "     Ansible at D10 (IRD-016) — not by this script. Inventory reaches 14 then."
 echo "== Done =="
