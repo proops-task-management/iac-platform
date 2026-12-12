@@ -14,6 +14,35 @@ argocd_helm_values:
       # which kustomize refuses without --enable-helm. Argo passes build options ONLY
       # from here — there is no per-Application switch for this flag.
       kustomize.buildOptions: --enable-helm
+      # REQUIRED for sync waves between Applications (deploy repo: argocd/apps-infra/,
+      # MIN-17). Since Argo CD 1.8 an Application reports no health to its parent, so
+      # the root app-of-apps treats a child Application as Healthy the moment the
+      # object exists: wave -2 (ClusterIssuers, ClusterSecretStore, Kyverno policies)
+      # would race the wave -3 controllers whose CRDs it needs. This check makes a
+      # child Application's health = its real status.health, so the root waits for
+      # it. It is the snippet the Argo CD docs give for app-of-apps (health.md,
+      # "Argocd App"); "Progressing" until the child reports anything.
+      resource.customizations.health.argoproj.io_Application: |
+        hs = {}
+        hs.status = "Progressing"
+        hs.message = ""
+        if obj.status ~= nil then
+          if obj.status.health ~= nil then
+            hs.status = obj.status.health.status
+            if obj.status.health.message ~= nil then
+              hs.message = obj.status.health.message
+            end
+          end
+        end
+        return hs
+      # Kyverno's Argo CD platform notes: Kyverno ships ClusterRoles that Kubernetes
+      # AGGREGATES (it fills their `rules` from other roles at runtime). Argo compares
+      # the live, filled rules with the empty ones in git and shows the app
+      # permanently OutOfSync — and selfHeal would keep "fixing" it. This tells Argo
+      # to skip `rules` on any ClusterRole that has an aggregationRule. Not on by
+      # default in Argo CD 3.6.
+      resource.compareoptions: |
+        ignoreAggregatedRoles: true
   controller:
     replicas: 1
     resources:
