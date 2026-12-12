@@ -45,9 +45,30 @@
 # carried `path: bootstrap`, pointing the root app at the directory that contains it.
 # Neither file was wrong in isolation; having two was. `deploy` is the source of
 # truth for every Argo CD object (IRD-017, deploy/CLAUDE.md), including this one.
+#
+# Fetched by a MODULE, never by `lookup('url')` (MIN-78, TSG-037). A lookup runs
+# inside Ansible's forked worker (fork without exec). On macOS, Python's urllib reads
+# the system proxy settings through `_scproxy` (Objective-C), and the Objective-C
+# runtime kills a forked child that initializes it: the play dies with
+# "A worker was found in a dead state". A module runs in a fresh Python process, so
+# the same GET is safe on the Mac and on Linux CI with no environment workaround.
+# A GET changes nothing, so it reports `ok` (the changed=0 contract) and runs in
+# --check too: the apply below needs its content to compute a diff.
+- name: Fetch the root app-of-apps manifest from the deploy repo (only when enabled at D12)
+  ansible.builtin.uri:
+    url: "{{ deploy_root_app_url }}"
+    return_content: true
+    status_code: 200
+  register: root_app_manifest
+  until: root_app_manifest is succeeded
+  retries: 3
+  delay: 5
+  check_mode: false
+  when: argocd_bootstrap_root_app | bool
+
 - name: Apply the root app-of-apps from the deploy repo (only when enabled at D12)
   kubernetes.core.k8s:
     state: present
-    definition: "{{ lookup('url', deploy_root_app_url, split_lines=false) | from_yaml }}"
+    definition: "{{ root_app_manifest.content | from_yaml }}"
     kubeconfig: "{{ kubeconfig_local_path }}"
   when: argocd_bootstrap_root_app | bool
