@@ -1,0 +1,48 @@
+---
+# $0 local regression test for MIN-89 (AC-3): the k3s-agent join-data assertion must FAIL on a
+# stale server IP and PASS on a matching one. It includes the role's own task file, so it tests
+# the exact assertion the agent runs. Control node only: no AWS call, no node touched.
+#
+#   ansible-playbook -i localhost, -c local ansible/tests/test-join-data-assert.yml
+#
+# Pass = the play ends with failed=0. The stale case fails INSIDE a block and is rescued; the
+# final assertion proves it failed, and failed for the right reason.
+- name: Join-data assertion (k3s-agent) - stale vs matching server IP
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    assert_tasks: ../roles/k3s-agent/tasks/assert-join-data.yml
+  tasks:
+    - name: Stale pair (window #1's server IP vs the current one) must be refused
+      block:
+        - name: Run the role's assertion with a stale SSM value
+          ansible.builtin.include_tasks: "{{ assert_tasks }}"
+          vars:
+            k3s_ssm_server_ip: 172.31.17.195
+            k3s_current_server_ip: 172.31.16.173
+
+        - name: Record that the stale pair was wrongly accepted
+          ansible.builtin.set_fact:
+            stale_accepted: true
+      rescue:
+        - name: Record why the stale pair was refused
+          ansible.builtin.set_fact:
+            stale_refused_msg: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Assert the stale pair was refused with a message naming both IPs
+      ansible.builtin.assert:
+        that:
+          - not (stale_accepted | default(false))
+          - "'172.31.17.195' in (stale_refused_msg | default(''))"
+          - "'172.31.16.173' in (stale_refused_msg | default(''))"
+        fail_msg: "The stale server IP was NOT refused correctly (msg={{ stale_refused_msg | default('<none>') }})."
+        success_msg: "Stale join data refused; the message names both IPs."
+
+    - name: Matching pair must pass
+      ansible.builtin.include_tasks: "{{ assert_tasks }}"
+      vars:
+        k3s_ssm_server_ip: 172.31.16.173
+        k3s_current_server_ip: 172.31.16.173
