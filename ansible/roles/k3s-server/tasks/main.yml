@@ -16,7 +16,10 @@
 # (churns daily) and no domain name (a free domain must not gate cluster access).
 # Expect ONE `changed` + k3s restart on the first run after MIN-50 (SANs shrank); the
 # second run must be changed=0.
-- name: Render k3s server config (tls-san = 127.0.0.1 + private IP)
+# ADR-021 / MIN-87: the same file carries the kubelet reservations (kubelet-arg). Expect ONE
+# `changed` + k3s restart on the first run after MIN-87 on an existing cluster; on a fresh
+# window the file is written before the install, so k3s starts with them.
+- name: Render k3s server config (tls-san = 127.0.0.1 + private IP; kubelet reservations)
   ansible.builtin.template:
     src: config.yaml.j2
     dest: "{{ k3s_config_file }}"
