@@ -4,10 +4,21 @@
 # node's creds (amazon.aws.aws_ssm lookup runs locally), evaluated after the server
 # play (P0-1 ordering) has written the params — so the values always exist here.
 
-- name: Resolve the join token + server IP from SSM (on the control node)
+# MIN-89: the server IP is read and checked BEFORE the token is touched. It is not a secret,
+# so it stays out of no_log and a mismatch is readable. The current server's private IP comes
+# from the aws_ec2 inventory (no extra API call). Exactly one server is expected.
+- name: Resolve the published server IP from SSM (on the control node)
+  ansible.builtin.set_fact:
+    k3s_ssm_server_ip: "{{ lookup('amazon.aws.aws_ssm', k3s_server_ip_ssm_path, region=aws_region) }}"
+    k3s_current_server_ip: "{{ hostvars[groups['k3s_server'][0]]['private_ip_address'] }}"
+
+- name: Refuse stale join data (MIN-89)
+  ansible.builtin.include_tasks: assert-join-data.yml
+
+- name: Resolve the join token from SSM (on the control node)
   ansible.builtin.set_fact:
     k3s_join_token: "{{ lookup('amazon.aws.aws_ssm', k3s_token_ssm_path, region=aws_region, decrypt=True) }}"
-    k3s_join_url: "https://{{ lookup('amazon.aws.aws_ssm', k3s_server_ip_ssm_path, region=aws_region) }}:6443"
+    k3s_join_url: "https://{{ k3s_ssm_server_ip }}:6443"
   no_log: true                            # token is a secret — never print (P1-7)
 
 # ADR-021 / MIN-87: the kubelet reservations live in config.yaml, written BEFORE the install

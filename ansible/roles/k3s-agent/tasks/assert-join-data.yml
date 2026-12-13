@@ -1,0 +1,26 @@
+---
+# MIN-89 / TSG-042 layer 3: refuse stale join data before the agent installs.
+#
+# The server play publishes its private IP to SSM. If that play dies (FAILED or UNREACHABLE)
+# before it publishes, SSM still holds the PREVIOUS server's IP, and the agent would join a
+# dead address and loop on "connection reset by peer" (D14 window #2). any_errors_fatal on the
+# server play did not prevent that: the server ended UNREACHABLE, not FAILED.
+#
+# The check compares VALUES, not timestamps. The server role writes server-ip only when the
+# value changes, and a stopped-then-started node keeps its private IP while AWS resets its
+# LaunchTime, so a timestamp check would fail on every normal cluster-up.sh.
+#
+# Inputs (set by the caller):
+#   k3s_ssm_server_ip      the value of k3s_server_ip_ssm_path (a plain String, no decryption)
+#   k3s_current_server_ip  the server instance's private IP, from the aws_ec2 inventory
+# Kept in its own file so tests/test-join-data-assert.yml exercises this exact assertion.
+- name: Refuse stale join data (SSM server-ip must equal the current server's private IP)
+  ansible.builtin.assert:
+    that:
+      - (k3s_ssm_server_ip | string | length) > 0
+      - (k3s_ssm_server_ip | string) == (k3s_current_server_ip | string)
+    fail_msg: >-
+      Stale k3s join data: SSM {{ k3s_server_ip_ssm_path }} holds '{{ k3s_ssm_server_ip }}', but the
+      current server's private IP is '{{ k3s_current_server_ip }}'. The server play did not publish
+      for THIS server (it failed or was unreachable). Fix the server, then re-run cluster-up.sh.
+    success_msg: "Join data matches the current server ({{ k3s_current_server_ip }})."
