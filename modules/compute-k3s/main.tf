@@ -133,12 +133,13 @@ resource "aws_instance" "server" {
   metadata_options {
     http_endpoint = "enabled"
     http_tokens   = "required" # IMDSv2 only
-    # 2, not the AWS default 1 (MIN-17, ADR-018). ESO authenticates with THIS node
-    # role (IRD-019), and it runs in a pod: pod traffic crosses the CNI bridge, one
-    # extra IP hop, so an IMDSv2 token reply sent with TTL 1 never reaches it. ESO
-    # then times out and the ClusterSecretStore never turns Ready. The wider reach
-    # this gives every pod is narrowed again in `deploy`: a NetworkPolicy denies
-    # 169.254.169.254 to the app namespaces, leaving it to `platform` only.
+    # 1 (ADR-018 amendment, MIN-86, TSG-040). The token reply is sent with TTL 1, and a
+    # pod's traffic crosses the CNI bridge (one extra IP hop), so no pod-network pod can
+    # read this node role. That holds from the pod's first packet, with no NetworkPolicy
+    # timing involved. Hop limit 2 + a `deny-imds` NetworkPolicy (the original ADR-018)
+    # lost a race: kube-router programs the policy after a pod starts. ESO, the one
+    # workload that needs this role (IRD-019), runs its controller on the host network
+    # (`deploy` infra/external-secrets), 0 hops from IMDS.
     http_put_response_hop_limit = var.imds_hop_limit
   }
 
@@ -166,7 +167,7 @@ resource "aws_instance" "agent" {
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = var.imds_hop_limit # same reason as the server (ADR-018)
+    http_put_response_hop_limit = var.imds_hop_limit # 1, same reason as the server (ADR-018 amendment)
   }
 
   root_block_device {
