@@ -123,7 +123,7 @@ scripts/            daily-ops bash suite (IRD-014 standards)
 | IaC | Terraform `>= 1.7,<2.0` | Declarative AWS provisioning; remote state |
 | Provider | `hashicorp/aws ~> 6.0` | Tags S3 at create (account guardrail); one version per repo |
 | Config mgmt | Ansible (over `community.aws.aws_ssm`) | Install k3s + bootstrap Argo CD, no SSH |
-| Cluster | k3s (Traefik ON) on 2× `t3.medium` amd64 | amd64 to match CI's linux/amd64-only images (ADR-011/ADR-015) |
+| Cluster | k3s (Traefik ON) on amd64: server `t3.large` + agent `t3.medium`, kubelet reservations on both | amd64 to match CI's linux/amd64-only images (ADR-011/ADR-015); server sized for its control plane (ADR-021) |
 | Secrets | SSM Parameter Store (SecureString) + ESO | Single source of truth; node-IAM auth |
 | k3s API access | SSM port-forward (`scripts/k8s-tunnel.sh`) | No public 6443; IAM-authenticated + CloudTrail-audited (ADR-017) |
 | Daily-ops | Bash (IRD-014 standards) | Idempotent, cost-printing, no orphans |
