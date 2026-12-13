@@ -54,8 +54,8 @@ variable "ssm_param_arn_prefix" {
 
 variable "imds_hop_limit" {
   type        = number
-  description = "IMDSv2 PUT response hop limit. 2 lets a pod (one CNI hop away) reach the node role, which ESO's node-IAM auth requires (IRD-019, ADR-018). 1 is the AWS default and silently breaks ESO. Pod access to IMDS is then narrowed by a NetworkPolicy in the deploy repo."
-  default     = 2
+  description = "IMDSv2 PUT response hop limit. 1 (the AWS default) keeps the IMDS token reply out of every pod network namespace from a pod's first packet; host processes and host-network pods (the ESO controller, ADR-018 amendment) are 0 hops away and unaffected. Do NOT raise to 2: that lets every pod reach the node role, and the NetworkPolicy deny that was meant to narrow it loses a start-up race (TSG-040, MIN-86)."
+  default     = 1
 
   validation {
     condition     = var.imds_hop_limit >= 1 && var.imds_hop_limit <= 64
