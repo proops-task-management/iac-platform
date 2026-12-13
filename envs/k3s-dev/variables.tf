@@ -39,10 +39,16 @@ variable "region_code" {
   description = "Short region code for 6-part resource names (ap-southeast-1 -> apse1)."
 }
 
-variable "instance_type" {
+variable "server_instance_type" {
+  type        = string
+  default     = "t3.large"
+  description = "k3s server node size, amd64 (x86_64), 2 vCPU / 8 GiB — the control plane alone holds ~2 GiB (ADR-021). MUST be amd64 (ADR-011/ADR-015); compute-k3s validates it."
+}
+
+variable "agent_instance_type" {
   type        = string
   default     = "t3.medium"
-  description = "amd64 (x86_64) node size, 2 vCPU / 4 GiB. MUST be amd64 to match CI's linux/amd64-only images (ADR-011/ADR-015)."
+  description = "k3s agent node size, amd64 (x86_64), 2 vCPU / 4 GiB (ADR-021). MUST be amd64 (ADR-011/ADR-015); compute-k3s validates it."
 }
 
 variable "root_volume_gb" {

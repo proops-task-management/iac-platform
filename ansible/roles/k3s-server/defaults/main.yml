@@ -6,3 +6,16 @@ k3s_config_dir:        /etc/rancher/k3s
 k3s_config_file:       /etc/rancher/k3s/config.yaml
 k3s_kubeconfig_remote: /etc/rancher/k3s/k3s.yaml
 k3s_node_token_path:   /var/lib/rancher/k3s/server/node-token
+
+# --- kubelet reservations (ADR-021, MIN-87, TSG-041) — rendered into config.yaml `kubelet-arg`.
+# Sized for the t3.large server (8 GiB): kube-reserved covers the k3s-server process
+# (~1.9 GB RSS measured, 105 CRDs); system-reserved covers the OS, containerd (~190 MB) and
+# the SSM agent. Expected allocatable ≈ 4.5 Gi. They shrink only what the SCHEDULER may hand
+# out (enforce-node-allocatable stays `pods`); they never cap k3s itself.
+# eviction-hard REPLACES k3s's whole EvictionHard map (a CLI flag beats the defaults drop-in),
+# so the disk thresholds are restated at k3s's own defaults (nodefs/imagefs 5%, k3s
+# pkg/daemons/agent defaultKubeletConfig). Only the memory threshold changes: 100Mi → 300Mi,
+# so the kubelet evicts while there is still room to act instead of the node thrashing.
+k3s_kube_reserved:   "cpu=500m,memory=2Gi"
+k3s_system_reserved: "cpu=250m,memory=768Mi"
+k3s_eviction_hard:   "memory.available<300Mi,nodefs.available<5%,imagefs.available<5%"

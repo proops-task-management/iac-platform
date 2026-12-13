@@ -18,7 +18,8 @@
 # once the instances are gone, so the records could no longer be cleaned here.
 #
 # Usage: ./scripts/cluster-down.sh
-#   Overrides: PROJECT, REGION, DOMAIN, HOURLY_RATE (per-node on-demand $/h)
+#   Overrides: PROJECT, REGION, DOMAIN, HOURLY_RATE (one $/h for EVERY node — overrides the
+#   per-type table in rate_for(); for a type not listed there yet)
 # ===========================================================================
 set -euo pipefail
 
@@ -27,10 +28,26 @@ REGION="${REGION:-ap-southeast-1}"
 DOMAIN="${DOMAIN:-taskmgmt.dpdns.org}"
 # Keep in lockstep with cluster-up.sh's SUBDOMAINS: these are the names it upserts.
 SUBDOMAINS=(app api argocd grafana)
-# Per-node $/h: t3.medium (ADR-015), Linux, on-demand, ap-southeast-1. Source: AWS Pricing API
-# (us-east-1 endpoint), usagetype APS1-BoxUsage:t3.medium, effective 2026-12-01; looked up
-# 2026-12-12 (MIN-82). Re-check when the instance type or region changes.
-HOURLY_RATE="${HOURLY_RATE:-0.0528}"
+# Each node is priced at its OWN type's rate (ADR-021, MIN-87): the server is t3.large and the
+# agent t3.medium, so one rate for both under-reports the session by a third.
+# Rates: Linux, on-demand, ap-southeast-1. Source: AWS Pricing API (us-east-1 endpoint),
+# usagetype APS1-BoxUsage:<type>, effective 2026-12-01 (t3.medium looked up 2026-12-12 for
+# MIN-82, t3.large 2026-12-13 for ADR-021). Re-check when a type or the region changes.
+# HOURLY_RATE, if set, overrides the table for EVERY node. A type that is neither in the table
+# nor overridden prints NO estimate: no figure beats a wrong one (MIN-82).
+HOURLY_RATE="${HOURLY_RATE:-}"
+rate_for() {
+  if [[ -n "$HOURLY_RATE" ]]; then
+    [[ "$HOURLY_RATE" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
+    printf '%s' "$HOURLY_RATE"
+    return 0
+  fi
+  case "$1" in
+    t3.medium) printf '0.0528' ;;
+    t3.large)  printf '0.1056' ;;
+    *) return 1 ;;
+  esac
+}
 ANSIBLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../ansible" && pwd)"
 MARKER="$ANSIBLE_DIR/.artifacts/last-up-epoch"   # cost-clock FALLBACK only (MIN-82)
 IP_MARKER="$ANSIBLE_DIR/.artifacts/last-up-ip"   # written by cluster-up.sh (MIN-84)
@@ -84,13 +101,20 @@ NODE_COUNT="${#IDS[@]}"
 # destroy, and a stop->start. The last-up-epoch marker sees only the second, and missed the
 # minutes between the apply and cluster-up.sh. A node that is already stopped is not billing
 # compute, so it is left out: the 23:00 auto-stop's stopped hours are never priced.
+# Type and LaunchTime are read as a PAIR, one line per instance (`--output text` prints each
+# inner list on its own line, tab-separated), so a node's clock and its rate cannot be
+# mismatched across two calls (MIN-87).
+NODE_TYPES=()
 LAUNCH_TIMES=()
-while IFS= read -r lt; do
-  if [[ -n "$lt" && "$lt" != "None" ]]; then LAUNCH_TIMES+=("$lt"); fi
+while IFS=$'\t' read -r itype lt; do
+  if [[ -n "$itype" && -n "$lt" && "$lt" != "None" ]]; then
+    NODE_TYPES+=("$itype")
+    LAUNCH_TIMES+=("$lt")
+  fi
 done < <(aws ec2 describe-instances --region "$REGION" \
   --filters "Name=tag:Project,Values=$PROJECT" "Name=tag:Role,Values=k3s-server,k3s-agent" \
             "Name=instance-state-name,Values=running" \
-  --query 'Reservations[].Instances[].LaunchTime' --output text | tr '\t' '\n')
+  --query 'Reservations[].Instances[].[InstanceType,LaunchTime]' --output text)
 RUNNING_COUNT="${#LAUNCH_TIMES[@]}"
 
 # Resolve THIS cluster's IP BEFORE the stop (MIN-84) — a stopped instance has no public IP.
@@ -176,40 +200,80 @@ cleanup_dns() {
 cleanup_dns "$CLUSTER_IP"
 
 # Cost estimate for this session (compute only; excludes EBS, public IPv4, data transfer) (MIN-82).
-# Each node that was running is priced from its own LaunchTime to STOP_EPOCH, and the nodes are
-# summed: they can start minutes apart, so `one window x NODE_COUNT` was wrong twice over.
-# Fallback, only when a LaunchTime cannot be parsed: the last-up-epoch marker x running nodes.
+# Each node that was running is priced from its own LaunchTime to STOP_EPOCH, at its own type's
+# rate (MIN-87), and the nodes are summed: they can start minutes apart and differ in size, so
+# `one window x NODE_COUNT x one rate` was wrong three ways.
+# Fallback, only when a LaunchTime cannot be parsed: the last-up-epoch marker for every node.
 # With no node running, nothing was billing compute when this script ran: no estimate at all.
-node_seconds=0
+# Arrays are walked by index up to RUNNING_COUNT, never expanded while possibly empty:
+# macOS bash 3.2 treats "${empty[@]}" as an unbound variable under `set -u`.
+STARTS=()
 clock=""
 if [[ "$RUNNING_COUNT" -gt 0 ]]; then
   clock="LaunchTime"
-  for lt in "${LAUNCH_TIMES[@]}"; do
-    if launch_epoch="$(iso_to_epoch "$lt")"; then
-      node_seconds=$((node_seconds + STOP_EPOCH - launch_epoch))
+  i=0
+  while [[ "$i" -lt "$RUNNING_COUNT" ]]; do
+    if launch_epoch="$(iso_to_epoch "${LAUNCH_TIMES[$i]}")"; then
+      STARTS+=("$launch_epoch")
     else
-      warn "cannot parse LaunchTime '$lt' — falling back to the start marker"
+      warn "cannot parse LaunchTime '${LAUNCH_TIMES[$i]}' — falling back to the start marker"
       clock=""
       break
     fi
+    i=$((i + 1))
   done
   if [[ -z "$clock" && -f "$MARKER" ]]; then
     marker_epoch="$(tr -d '[:space:]' < "$MARKER")"
     if [[ "$marker_epoch" =~ ^[0-9]+$ ]]; then
       clock="last-up-epoch marker"
-      node_seconds=$(( (STOP_EPOCH - marker_epoch) * RUNNING_COUNT ))
+      STARTS=()
+      i=0
+      while [[ "$i" -lt "$RUNNING_COUNT" ]]; do
+        STARTS+=("$marker_epoch")
+        i=$((i + 1))
+      done
     fi
   fi
 fi
+
+# One "seconds rate type" line per node; awk sums them below. A node with no rate stops it.
+priced=""
+unpriced=""
+if [[ -n "$clock" ]]; then
+  i=0
+  while [[ "$i" -lt "$RUNNING_COUNT" ]]; do
+    if ! rate="$(rate_for "${NODE_TYPES[$i]}")"; then
+      unpriced="${NODE_TYPES[$i]}"
+      break
+    fi
+    priced+="$((STOP_EPOCH - STARTS[i])) ${rate} ${NODE_TYPES[$i]}"$'\n'
+    i=$((i + 1))
+  done
+fi
+
 if [[ "$RUNNING_COUNT" -eq 0 ]]; then
   warn "no node was running when this script started (already stopped, e.g. by the 23:00 auto-stop) —"
   warn "no estimate printed; check AWS Budgets / Cost Explorer for the real figure."
 elif [[ -z "$clock" ]]; then
   warn "no usable start time (LaunchTime unparseable, no valid marker) — check AWS Budgets / Cost Explorer."
+elif [[ -n "$unpriced" ]]; then
+  warn "no rate for instance type '${unpriced}' (not in rate_for(), and HOURLY_RATE is unset or not a number) —"
+  warn "no estimate printed. Add the type from the AWS Pricing API, or re-run with HOURLY_RATE=<per-node \$/h>."
 else
-  node_hours="$(awk -v s="$node_seconds" 'BEGIN{printf "%.2f", s/3600}')"
-  cost="$(awk -v s="$node_seconds" -v r="$HOURLY_RATE" 'BEGIN{printf "%.2f", s/3600*r}')"
-  log "session ~${node_hours} node-hours (${RUNNING_COUNT} node(s), clock from ${clock}) × \$${HOURLY_RATE}/h ≈ \$${cost} (compute only)."
+  # Output: "<total node-h>|<total $>|<per-type breakdown>". Types print in sorted order so the
+  # line is stable run to run (awk's `for (t in ...)` order is unspecified).
+  summary="$(printf '%s' "$priced" | sort -k3 | awk '
+    { n[$3]++; secs[$3] += $1; rate[$3] = $2; cost += $1 / 3600 * $2; total += $1
+      if (!($3 in seen)) { seen[$3] = 1; order[++k] = $3 } }
+    END {
+      for (j = 1; j <= k; j++) {
+        t = order[j]
+        parts = parts sprintf("%s%d x %s %.2f node-h @ $%s/h", (j > 1 ? " + " : ""), n[t], t, secs[t] / 3600, rate[t])
+      }
+      printf "%.2f|%.2f|%s", total / 3600, cost, parts
+    }')"
+  IFS='|' read -r node_hours cost breakdown <<< "$summary"
+  log "session ~${node_hours} node-hours (${RUNNING_COUNT} node(s), clock from ${clock}): ${breakdown} ≈ \$${cost} (compute only)."
 fi
 rm -f "$MARKER"
 log "guardrails (budgets, Route 53 zone, S3 buckets) remain — compute is stopped, app A records removed."

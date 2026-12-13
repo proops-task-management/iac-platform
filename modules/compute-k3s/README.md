@@ -1,6 +1,6 @@
 # module: compute-k3s
 
-2× amd64 (x86_64) EC2 (`k3s-server` + `k3s-agent`), the node **IAM instance profile**, and the
+2× amd64 (x86_64) EC2 (`k3s-server` t3.large + `k3s-agent` t3.medium, ADR-021), the node **IAM instance profile**, and the
 **nightly auto-stop** scheduler. Management is **SSM-only — no SSH, no key pairs**. k3s is
 installed by **Ansible (D10)**; `user_data` only installs python3, enables `amazon-ssm-agent`,
 and sets the hostname (IRD-014/IRD-016).
@@ -13,7 +13,8 @@ and sets the hostname (IRD-014/IRD-016).
 | `region_code` | string | `apse1` | Region segment of the 6-part name. |
 | `subnet_id` | string | — | Both nodes, same AZ (flannel). |
 | `security_group_id` | string | — | From the network module. |
-| `instance_type` | string | `t3.medium` | amd64 (x86_64), 2 vCPU / 4 GiB. MUST be amd64 to match CI images (ADR-011/ADR-015). |
+| `server_instance_type` | string | `t3.large` | Server node, amd64 (x86_64), 2 vCPU / 8 GiB. The control plane alone holds ~2 GiB (ADR-021, TSG-041). Validated: Graviton types are rejected (ADR-011/ADR-015). |
+| `agent_instance_type` | string | `t3.medium` | Agent node, amd64 (x86_64), 2 vCPU / 4 GiB (ADR-021). Same validation. |
 | `ami_id` | string | `null` | `null` → latest AL2023 x86_64 (`al2023-ami-2023.*`). |
 | `root_volume_gb` | number | `20` | gp3, encrypted. |
 | `ssm_param_arn_prefix` | string | `null` | `null` → `/proops/*` this account/region. |

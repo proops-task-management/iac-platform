@@ -10,6 +10,22 @@
     k3s_join_url: "https://{{ lookup('amazon.aws.aws_ssm', k3s_server_ip_ssm_path, region=aws_region) }}:6443"
   no_log: true                            # token is a secret — never print (P1-7)
 
+# ADR-021 / MIN-87: the kubelet reservations live in config.yaml, written BEFORE the install
+# so a fresh agent's very first kubelet start already reserves them (no window where the
+# scheduler sees the whole 4 GiB). On a running cluster a value change notifies the restart.
+- name: Ensure the k3s config dir exists
+  ansible.builtin.file:
+    path: "{{ k3s_config_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Render k3s agent config (kubelet reservations, ADR-021)
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: "{{ k3s_config_file }}"
+    mode: "0644"
+  notify: Restart k3s-agent
+
 # MIN-77 / TSG-034: same two retry layers as the k3s-server install, for the same reasons.
 # The installer goes to a FILE, never a pipe: curl resets a partial file before a retry, not
 # a pipe, so `--retry-all-errors` into `| sh` could run duplicated script bytes as root.

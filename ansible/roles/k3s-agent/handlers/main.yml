@@ -1,0 +1,9 @@
+---
+# Restart only when notified by a config change (P1-5 / iac-basics §6:
+# `state: restarted` is never idempotent, so it must be handler-triggered).
+# The installer names the agent unit `k3s-agent` (the server's is `k3s`).
+- name: Restart k3s-agent
+  ansible.builtin.systemd:
+    name: k3s-agent
+    state: restarted
+    daemon_reload: true

@@ -12,3 +12,9 @@ tls-san:
 {% endfor %}
 node-label:
   - "node-role.proops/server=true"
+# ADR-021 / MIN-87: declare what is not a pod, so the scheduler stops treating the control
+# plane's ~2 GiB as free (TSG-041). Values + rationale: roles/k3s-server/defaults/main.yml.
+kubelet-arg:
+  - "kube-reserved={{ k3s_kube_reserved }}"
+  - "system-reserved={{ k3s_system_reserved }}"
+  - "eviction-hard={{ k3s_eviction_hard }}"

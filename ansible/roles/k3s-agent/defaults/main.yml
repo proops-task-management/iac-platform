@@ -1,3 +1,14 @@
 ---
 # Role-local. Cross-role values (k3s_version, SSM paths, aws_region) → group_vars/all.yml.
 k3s_install_url: "https://get.k3s.io"
+k3s_config_dir:  /etc/rancher/k3s
+k3s_config_file: /etc/rancher/k3s/config.yaml
+
+# --- kubelet reservations (ADR-021, MIN-87, TSG-041) — rendered into config.yaml `kubelet-arg`.
+# Sized for the t3.medium agent (4 GiB): no control plane here, only the kubelet/containerd
+# side of k3s (kube-reserved) and the OS + SSM agent (system-reserved). Expected
+# allocatable ≈ 2.8 Gi. eviction-hard restates k3s's disk defaults for the same reason as
+# the server role (the flag replaces the whole map — see k3s-server/defaults/main.yml).
+k3s_kube_reserved:   "cpu=200m,memory=384Mi"
+k3s_system_reserved: "cpu=100m,memory=384Mi"
+k3s_eviction_hard:   "memory.available<200Mi,nodefs.available<5%,imagefs.available<5%"

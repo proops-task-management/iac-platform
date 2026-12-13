@@ -1,0 +1,12 @@
+# Managed by Ansible (k3s-agent role) — k3s reads this at /etc/rancher/k3s/config.yaml.
+# The join URL + token stay OUT of this file: they come from SSM at install time and are
+# passed as K3S_URL / K3S_TOKEN (the installer writes them to the service env file, root-only),
+# so the token never lands in a world-readable config.
+# Every value here is static, so this file renders byte-identical on every run → no
+# `Restart k3s-agent` → a true second-run `changed=0` (AC-10-17).
+# ADR-021 / MIN-87: declare what is not a pod (TSG-041). Values + rationale:
+# roles/k3s-agent/defaults/main.yml.
+kubelet-arg:
+  - "kube-reserved={{ k3s_kube_reserved }}"
+  - "system-reserved={{ k3s_system_reserved }}"
+  - "eviction-hard={{ k3s_eviction_hard }}"
