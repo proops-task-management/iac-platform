@@ -31,6 +31,7 @@ port-forward (`scripts/k8s-tunnel.sh`), so there is no public 6443 rule and noth
 | 80 / 443 | tcp | `0.0.0.0/0` | Traefik ingress (only public surface) |
 | 8472 | udp | self | flannel VXLAN (node ↔ node) |
 | 10250 | tcp | self | kubelet (node ↔ node) |
+| 9100 | tcp | self | node-exporter (`hostNetwork`) scraped by Prometheus from the other node; without it that node's metrics are `down` (TSG-046) |
 | 22 | — | — | **none** — SSM-only management, no SSH keys exist (IRD-016) |
 
 ## Usage
