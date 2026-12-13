@@ -11,7 +11,21 @@ aws_region: ap-southeast-1
 #     Moving the minor also moves deploy's KIND_NODE_IMAGE / KUBECTL_VERSION /
 #     K8S_VERSION and the Helm skew window (ADR-019, MIN-85). ---
 k3s_version: "v1.36.7+k3s1"
-k3s_token_ssm_path:     /proops/dev/k3s/token       # SecureString (P1-7)
+
+# --- k3s installer, pinned by tag AND digest (MIN-90, TSG-042). The script comes from the k3s
+#     git tag that matches k3s_version, never from the floating get.k3s.io, and get_url checks
+#     its SHA-256 before the file is accepted. Nothing runs as root until the digest matches.
+#     Bump k3s_version and k3s_install_script_sha256 TOGETHER. A version bump alone changes the
+#     URL, so the old digest stops matching and the install fails loudly instead of running
+#     unreviewed code. Compute the digest from the tagged file itself, e.g. for v1.36.7+k3s1:
+#       curl -fsSL "https://raw.githubusercontent.com/k3s-io/k3s/v1.36.7%2Bk3s1/install.sh" | shasum -a 256
+#     (`+` in the tag is URL-encoded as %2B; the `urlencode` filter below does the same.)
+k3s_install_script_ref:    "{{ k3s_version }}"
+k3s_install_script_url:    "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_install_script_ref | urlencode }}/install.sh"
+k3s_install_script_sha256: "46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad"
+k3s_install_script_path:   /usr/local/sbin/k3s-install.sh
+
+k3s_token_ssm_path:    /proops/dev/k3s/token       # SecureString (P1-7)
 k3s_server_ip_ssm_path: /proops/dev/k3s/server-ip
 
 # --- Cluster identity / TLS (P0-2b → MIN-54 → MIN-50 / ADR-017).
