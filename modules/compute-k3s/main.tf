@@ -124,7 +124,7 @@ resource "aws_iam_instance_profile" "node" {
 # --------------------------- Instances --------------------------------------
 resource "aws_instance" "server" {
   ami                    = local.ami_id
-  instance_type          = var.instance_type
+  instance_type          = var.server_instance_type # t3.large: holds the control plane (ADR-021)
   subnet_id              = var.subnet_id
   vpc_security_group_ids = [var.security_group_id]
   iam_instance_profile   = aws_iam_instance_profile.node.name
@@ -158,7 +158,7 @@ resource "aws_instance" "server" {
 
 resource "aws_instance" "agent" {
   ami                    = local.ami_id
-  instance_type          = var.instance_type
+  instance_type          = var.agent_instance_type
   subnet_id              = var.subnet_id
   vpc_security_group_ids = [var.security_group_id]
   iam_instance_profile   = aws_iam_instance_profile.node.name

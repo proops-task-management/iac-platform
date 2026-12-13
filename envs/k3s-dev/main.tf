@@ -3,10 +3,11 @@
 # DNS A records are NOT here — cluster-up.sh (D10) upserts them into the zone
 # owned by the `global` root (the node IP changes on every start).
 #
-# THIS ROOT IS METERED (~$1/day, 2x t3.medium). Merging a change here does NOT
-# necessarily apply it: `iac-pr-merged` is reconcile-only on this root, so
-# `guard-k3s-dev` skips the apply (warning + job summary, green run) whenever no
-# k3s-server instance exists. Creating the cluster from empty state is a human
+# THIS ROOT IS METERED (~$0.16/h while running: t3.large server + t3.medium
+# agent, ADR-021). Merging a change here does NOT necessarily apply it:
+# `iac-pr-merged` is reconcile-only on this root, so `guard-k3s-dev` skips
+# the apply (warning + job summary, green run) whenever no k3s-server
+# instance exists. Creating the cluster from empty state is a human
 # cost decision — `iac-manual` (root=envs/k3s-dev, action=apply,
 # confirm=envs/k3s-dev) or a local `terraform apply` here. NOT cluster-up.sh:
 # that is a stopped -> running script and hard-fails against empty state.
@@ -36,13 +37,14 @@ module "network" {
 module "compute_k3s" {
   source = "../../modules/compute-k3s"
 
-  name_prefix       = var.name_prefix
-  region_code       = var.region_code
-  subnet_id         = element(module.network.subnet_ids, 0)
-  security_group_id = module.network.sg_node_id
-  instance_type     = var.instance_type
-  root_volume_gb    = var.root_volume_gb
-  enable_auto_stop  = var.enable_auto_stop
+  name_prefix          = var.name_prefix
+  region_code          = var.region_code
+  subnet_id            = element(module.network.subnet_ids, 0)
+  security_group_id    = module.network.sg_node_id
+  server_instance_type = var.server_instance_type
+  agent_instance_type  = var.agent_instance_type
+  root_volume_gb       = var.root_volume_gb
+  enable_auto_stop     = var.enable_auto_stop
 
   # S3 ARN built from the deterministic bucket name (no live lookup — works
   # before `global` is applied). Grants the node role the aws_ssm transfer

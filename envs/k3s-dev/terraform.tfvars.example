@@ -6,6 +6,10 @@
 # ingress, and operator kubectl goes through an SSM port-forward
 # (scripts/k8s-tunnel.sh). Nothing about your own IP is an input to this root.
 
-# instance_type    = "t3.medium"    # amd64 (x86_64), 2 vCPU / 4 GiB — MUST stay amd64 (ADR-015)
-# root_volume_gb   = 20
-# enable_auto_stop = true           # nightly stop 23:00 ICT
+# server_instance_type = "t3.large"   # amd64, 2 vCPU / 8 GiB — holds the control plane (ADR-021)
+# agent_instance_type  = "t3.medium"  # amd64, 2 vCPU / 4 GiB — MUST stay amd64 (ADR-015)
+# root_volume_gb       = 20
+# enable_auto_stop     = true         # nightly stop 23:00 ICT
+#
+# `instance_type` was REMOVED (MIN-87). If your terraform.tfvars still sets it, Terraform only
+# WARNS ("Value for undeclared variable") and ignores it — delete the line.

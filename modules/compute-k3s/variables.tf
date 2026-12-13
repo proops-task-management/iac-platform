@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------------------
 # compute-k3s — inputs (IRD-016 module contract).
-# 2 EC2 nodes (server + agent), amd64 (x86_64) AL2023, SSM-managed (no SSH).
+# 2 EC2 nodes (server t3.large + agent t3.medium, ADR-021), amd64 (x86_64) AL2023, SSM-managed (no SSH).
 # amd64 is REQUIRED: CI builds linux/amd64-only images (ADR-011), so the k3s
 # runtime arch must match or every pod CrashLoops (exec format error). See ADR-015.
 # k3s itself is installed by Ansible (D10) — user_data stays MINIMAL (IRD-014/IRD-016).
@@ -28,10 +28,33 @@ variable "security_group_id" {
   description = "Node Security Group id (from the network module)."
 }
 
-variable "instance_type" {
+# Two sizes, not one (ADR-021, MIN-87). The server runs the whole control plane in one
+# process (~1.9 GB RSS with 105 CRDs), so on 4 GiB it thrashed under the monitoring stack
+# (TSG-041) while the agent sat idle. Both MUST be amd64 to match CI's linux/amd64-only
+# images (ADR-011/ADR-015) — an arm64 (Graviton) type makes every pod CrashLoop.
+# The validation rejects Graviton types: they carry a `g` in the attribute letters after the
+# generation digit (t4g, m7gd, c6gn, is4gen). x86 attributes (a, i, d, n, e, z, b, -flex)
+# never do, and GPU families that START with g (g4dn, g5) are unaffected.
+variable "server_instance_type" {
   type        = string
-  description = "amd64 (x86_64) instance type. Default t3.medium = 2 vCPU / 4 GiB. MUST be amd64 to match CI's linux/amd64-only images (ADR-011/ADR-015) — an arm64 type (t4g.*) makes every pod CrashLoop."
+  description = "k3s SERVER node type, amd64 (x86_64). Default t3.large = 2 vCPU / 8 GiB: the control plane alone holds ~2 GiB (ADR-021)."
+  default     = "t3.large"
+
+  validation {
+    condition     = !can(regex("^[a-z]+[0-9]+[a-z-]*g[a-z-]*\\.", var.server_instance_type))
+    error_message = "server_instance_type must be amd64 (x86_64), not Graviton (ADR-011/ADR-015)."
+  }
+}
+
+variable "agent_instance_type" {
+  type        = string
+  description = "k3s AGENT node type, amd64 (x86_64). Default t3.medium = 2 vCPU / 4 GiB (ADR-021: the agent was idle in TSG-041; revisit with D16 data)."
   default     = "t3.medium"
+
+  validation {
+    condition     = !can(regex("^[a-z]+[0-9]+[a-z-]*g[a-z-]*\\.", var.agent_instance_type))
+    error_message = "agent_instance_type must be amd64 (x86_64), not Graviton (ADR-011/ADR-015)."
+  }
 }
 
 variable "ami_id" {
