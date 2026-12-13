@@ -1,0 +1,66 @@
+---
+# $0 local regression test for MIN-90 (AC-2): the pinned k3s installer fetch must REJECT a
+# wrong digest and ACCEPT the real one. Runs on the control node only: no AWS call, no node
+# touched. It uses the same group_vars as the roles, so it tests the committed URL + digest.
+#
+#   ansible-playbook -i localhost, -c local ansible/tests/test-installer-pin.yml
+#
+# Pass = the play ends with failed=0 (the wrong-digest fetch fails INSIDE the test, and the
+# assertions prove it failed for the right reason and left no file behind).
+- name: Pinned k3s installer - checksum gate
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    test_dir: "{{ lookup('ansible.builtin.env', 'TMPDIR') | default('/tmp', true) }}/k3s-installer-pin-test"
+    # The committed digest with its first character changed: the "one character changed" case.
+    wrong_sha256: "{{ ('0' if k3s_install_script_sha256[0] != '0' else '1') ~ k3s_install_script_sha256[1:] }}"
+  tasks:
+    - name: Start from an empty test dir
+      ansible.builtin.file:
+        path: "{{ test_dir }}"
+        state: "{{ item }}"
+        mode: "0700"
+      loop: [absent, directory]
+
+    - name: Fetch with a wrong digest (expected to fail)
+      ansible.builtin.get_url:
+        url: "{{ k3s_install_script_url }}"
+        dest: "{{ test_dir }}/install-wrong.sh"
+        checksum: "sha256:{{ wrong_sha256 }}"
+        mode: "0700"
+      register: wrong_fetch
+      # failed_when: false keeps the play going, but it also forces `failed=False` on the
+      # registered result: `wrong_fetch is failed` can never be true here. The assertion
+      # below therefore checks the evidence that survives: get_url's mismatch message.
+      failed_when: false
+
+    - name: Look for a file left behind by the wrong-digest fetch
+      ansible.builtin.stat:
+        path: "{{ test_dir }}/install-wrong.sh"
+      register: wrong_file
+
+    - name: Assert the wrong digest was rejected and nothing was written
+      ansible.builtin.assert:
+        that:
+          - "'did not match' in (wrong_fetch.msg | default(''))"
+          - wrong_sha256 in (wrong_fetch.msg | default(''))
+          - not wrong_file.stat.exists
+        fail_msg: >-
+          The wrong digest was NOT rejected cleanly (file left={{ wrong_file.stat.exists }},
+          msg={{ wrong_fetch.msg | default('<none>') }}).
+        success_msg: "Wrong digest rejected before the file was accepted."
+
+    - name: Fetch with the committed digest (expected to pass)
+      ansible.builtin.get_url:
+        url: "{{ k3s_install_script_url }}"
+        dest: "{{ test_dir }}/install.sh"
+        checksum: "sha256:{{ k3s_install_script_sha256 }}"
+        mode: "0700"
+
+    - name: Clean up the test dir
+      ansible.builtin.file:
+        path: "{{ test_dir }}"
+        state: absent
