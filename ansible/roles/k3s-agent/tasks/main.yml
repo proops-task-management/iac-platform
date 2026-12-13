@@ -47,6 +47,8 @@
 # The task-level retry covers the installer's own binary download, which has no retry of its
 # own (TSG-034). With no_log on, a failure shows only "censored": re-run with no_log off
 # locally to read the installer's error.
+# MIN-88 / TSG-042: the guard keys on the agent's systemd unit, the LAST artifact the installer
+# writes, not on the binary it writes first (same reason as the k3s-server role).
 - name: Install k3s agent (pinned) and join the server
   ansible.builtin.shell: |
     set -euo pipefail
@@ -56,7 +58,7 @@
       sh {{ k3s_install_script_path }} agent
   args:
     executable: /bin/bash
-    creates: /usr/local/bin/k3s          # P0-3: skip if installed → second-run changed=0
+    creates: /etc/systemd/system/k3s-agent.service   # P0-3 + MIN-88: written last → second-run changed=0
   register: k3s_install
   until: k3s_install is succeeded
   retries: 2
