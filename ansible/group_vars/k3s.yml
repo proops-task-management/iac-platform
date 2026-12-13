@@ -7,6 +7,10 @@ ansible_aws_ssm_region:            ap-southeast-1
 ansible_aws_ssm_bucket_name:       proops-taskmgmt-global-s3-apse1-planartifacts
 ansible_aws_ssm_s3_addressing_style: virtual
 ansible_python_interpreter:        /usr/bin/python3
+# Per-exec cap. The plugin default (60 s) is shorter than a cold k3s install (binary + k3s-selinux
+# + Type=notify start) and the 180 s wait_for tasks. On timeout the plugin silently RE-RUNS the
+# task, which turned a killed installer into a `creates:` skip (TSG-042). Sized above the longest task.
+ansible_aws_ssm_timeout:           300
 # session-manager-plugin location. The aws_ssm plugin DEFAULTS to the Intel-Homebrew
 # path /usr/local/bin/session-manager-plugin; on Apple Silicon brew installs it at
 # /opt/homebrew/bin, and a Linux CI runner uses /usr/local/bin — so resolve it from
