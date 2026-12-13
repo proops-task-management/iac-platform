@@ -50,20 +50,23 @@
 
 # The installer's own binary download (silent curl, no retry, not configurable) is covered by
 # retrying the whole task; the installer is safe to re-run (TSG-034).
-# Edge: if an attempt installs the binary and fails later, `creates` turns the retry into a
-# skip, and the failure surfaces at the 6443 wait below instead.
+# MIN-88 / TSG-042: the idempotency guard keys on the LAST artifact the installer writes, the
+# systemd unit, never on the binary it writes FIRST. Keyed on /usr/local/bin/k3s, an install
+# killed half-way (TSG-042: the aws_ssm timeout fired after the binary was written) turned
+# every retry and every later run into a silent "skipped", and k3s never started. Keyed on
+# the unit, a half-done install simply runs again.
 - name: Install k3s server (pinned; Traefik ON; reads config.yaml)
   ansible.builtin.shell: |
     set -euo pipefail
     INSTALL_K3S_VERSION={{ k3s_version }} sh {{ k3s_install_script_path }} server
   args:
     executable: /bin/bash
-    creates: /usr/local/bin/k3s          # P0-3: skip if installed → second-run changed=0
+    creates: /etc/systemd/system/k3s.service   # P0-3 + MIN-88: written last → second-run changed=0
   register: k3s_install
   until: k3s_install is succeeded
   retries: 2
   delay: 10
-  # NOTE: `creates` also skips a VERSION BUMP (binary exists). Fine for the D10 fresh
+  # NOTE: `creates` also skips a VERSION BUMP (the unit exists). Fine for the D10 fresh
   # install; a later k3s upgrade needs a `k3s --version`-aware guard (tracked, not here).
 
 - name: Wait for the k3s API to be Ready on 6443 (P1-8)
