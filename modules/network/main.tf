@@ -6,7 +6,7 @@
 #   6443/tcp <- NOTHING public    (MIN-50 / ADR-017: operator kubectl goes through an SSM
 #                                  port-forward — scripts/k8s-tunnel.sh — not an allowlist)
 #   80,443/tcp <- 0.0.0.0/0       (Traefik ingress — the only public surface)
-#   self  8472/udp        (flannel VXLAN)   + 10250/tcp (kubelet)
+#   self  8472/udp        (flannel VXLAN)   + 10250/tcp (kubelet) + 9100/tcp (node-exporter)
 # Break-glass (ADR-017): if SSM itself is broken, add a TEMPORARY 6443 rule via iac-manual,
 # applied consciously and reverted — never a standing rule here.
 # Modern per-rule resources (aws_vpc_security_group_*_rule) — one rule = one
@@ -83,6 +83,18 @@ resource "aws_vpc_security_group_ingress_rule" "kubelet" {
   referenced_security_group_id = aws_security_group.node.id
   from_port                    = 10250
   to_port                      = 10250
+  ip_protocol                  = "tcp"
+}
+
+# node-exporter runs with hostNetwork on 9100. Prometheus scrapes it from whichever node it
+# is scheduled on, so the scrape crosses nodes on the VPC (not over VXLAN) and needs its own
+# rule: without it the OTHER node's metrics are silently "down" (TSG-046). Self only, never public.
+resource "aws_vpc_security_group_ingress_rule" "node_exporter" {
+  security_group_id            = aws_security_group.node.id
+  description                  = "node-exporter metrics between nodes (Prometheus scrape)"
+  referenced_security_group_id = aws_security_group.node.id
+  from_port                    = 9100
+  to_port                      = 9100
   ip_protocol                  = "tcp"
 }
 
